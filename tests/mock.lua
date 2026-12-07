@@ -26,6 +26,10 @@ git_runs, diff_calls = 0, 0
 
 shown = {}
 opened, opens, win_visible = nil, 0, false
+-- theme colors maki.ui.theme_color knows. No background or foreground by default, so
+-- "auto" paints nothing unless a test sets them.
+palette = { selection = "#1b1f29" }
+warnings = {}
 handlers = {}
 commands = {}
 flashed = nil
@@ -34,7 +38,12 @@ tasks = {}
 local layers = {}
 
 maki = {
-  log = { info = function(_) end, warn = function(_) end },
+  log = {
+    info = function(_) end,
+    warn = function(msg)
+      warnings[#warnings + 1] = msg
+    end,
+  },
   split = function(s, sep, _)
     local out, start = {}, 1
     while true do
@@ -157,7 +166,11 @@ maki = {
       flashed = msg
     end,
     theme_color = function(n)
-      return n == "selection" and "#1b1f29" or nil
+      return palette[n]
+    end,
+    -- a fresh table per call, like the host; the fg names the style so tests can trace it
+    theme_style = function(n)
+      return n ~= "unknown" and { fg = "fg:" .. n } or nil
     end,
     buf = function(_)
       return {

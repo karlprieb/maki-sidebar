@@ -8,6 +8,9 @@ local SHOW_GAP = 8
 -- maki has no resize event, and a hidden window reports none, so poll the terminal size.
 local RESIZE_POLL_MS = 1000
 local MAX_FILES = 20
+-- "auto" background: the theme background moved this far toward the foreground, so it is a
+-- little darker on a light theme and a little lighter on a dark one, even a near-black one.
+local BG_BLEND = 0.06
 
 local SLOT = "sidebar.sections"
 
@@ -15,6 +18,8 @@ local opts = maki.api.register_options({
   width = { default = 36, min = 10, desc = "Panel width in columns." },
   side = { default = "right", desc = 'Where the panel docks: "right" or "left".' },
   min_chat = { default = MAIN_MIN, min = 20, desc = "Columns the chat keeps. The panel hides below this." },
+  -- off by default: maki draws its status bar under every split, so a tinted panel stops one row short
+  background = { default = "", desc = 'Panel background: "" for none, "auto", a theme color name, or "#rrggbb".' },
   sections = {
     default = "",
     desc = "Comma-separated section ids in draw order. Unlisted sections are hidden. Empty draws every section.",
@@ -22,6 +27,10 @@ local opts = maki.api.register_options({
 })
 if opts.side ~= "right" and opts.side ~= "left" then
   error('maki-sidebar: side must be "right" or "left", got "' .. opts.side .. '"', 0)
+end
+local HEX = "^#%x%x%x%x%x%x$"
+if opts.background:sub(1, 1) == "#" and not opts.background:match(HEX) then
+  error('maki-sidebar: background must be "#rrggbb", got "' .. opts.background .. '"', 0)
 end
 
 local prefs = {}
@@ -66,7 +75,8 @@ end
 -- after the title, and the gap before the rule is added here so a badge never needs
 -- to carry its own trailing space.
 local function header(label, extra)
-  local spans = { { "▌ ", ACCENT }, { label .. " ", { fg = "comment", bold = true } } }
+  -- span colors take hex or ANSI names, not theme names, so the theme color is looked up here
+  local spans = { { "▌ ", ACCENT }, { label .. " ", { fg = maki.ui.theme_color("comment"), bold = true } } }
   local used = 2 + maki.ui.display_width(label) + 1
   for _, s in ipairs(extra or {}) do
     local text = maki.ui.truncate_text(s[1], math.max(0, CONTENT - used)).head
@@ -168,11 +178,46 @@ local function visible(cols, shown)
   return cols >= opts.width + opts.min_chat + (shown and 0 or SHOW_GAP)
 end
 
+-- nil unless both are "#rrggbb": the system theme follows the terminal, which has no hex to blend.
+local function blend(a, b, t)
+  if not (a and b and a:match(HEX) and b:match(HEX)) then
+    return nil
+  end
+  local out = "#"
+  for i = 2, 6, 2 do
+    local x, y = tonumber(a:sub(i, i + 1), 16), tonumber(b:sub(i, i + 1), 16)
+    out = out .. ("%02x"):format(math.floor(x + (y - x) * t + 0.5))
+  end
+  return out
+end
+
+local bg_warned = false
+
+-- Resolved on every draw, so a theme name follows a theme switch at the next redraw.
+local function panel_bg()
+  local v = opts.background
+  if v == "" or v:sub(1, 1) == "#" then
+    return v ~= "" and v or nil
+  end
+  if v == "auto" then
+    return blend(maki.ui.theme_color("background"), maki.ui.theme_color("foreground"), BG_BLEND)
+  end
+  local color = maki.ui.theme_color(v)
+  if not color and not bg_warned then
+    bg_warned = true
+    maki.log.warn('sidebar: background "' .. v .. '" is not a theme color')
+  end
+  return color
+end
+
 -- The track is the theme's surface color as a background, so the empty cells read as a
 -- lighter strip instead of dark glyphs on the default background. Themes without a
 -- `selection` palette entry fall back to the dim style alone.
 local function track_style()
-  local color = maki.ui.theme_color("selection") or maki.ui.theme_color("current_line")
+  local color = maki.ui.theme_color("selection")
+  if not color or color == panel_bg() then -- the track must not vanish into the panel
+    color = maki.ui.theme_color("current_line")
+  end
   if color then
     return { bg = color, fg = color }
   end
@@ -371,6 +416,38 @@ local function lines_of(label, fn, ctx)
   return lines or { styled("error") }
 end
 
+-- maki has no window background, so the panel paints its own: every span takes {bg} unless
+-- it sets one, a named style keeps its colors through theme_style, and rows are padded to
+-- the full width and height.
+local function paint(lines, rows, bg)
+  local named = {}
+  for i = #lines + 1, rows do
+    lines[i] = ""
+  end
+  for i, line in ipairs(lines) do
+    local spans, used = {}, 0
+    for _, span in ipairs(type(line) == "string" and { { line } } or line) do
+      local style = span[2]
+      if type(style) == "string" then
+        named[style] = named[style] or maki.ui.theme_style(style) or {}
+        style = named[style]
+      end
+      local s = {}
+      for k, v in pairs(style or {}) do
+        s[k] = v
+      end
+      s.bg = s.bg or bg
+      spans[#spans + 1] = { span[1], s }
+      used = used + maki.ui.display_width(span[1])
+    end
+    if used < opts.width then
+      spans[#spans + 1] = { (" "):rep(opts.width - used), { bg = bg } }
+    end
+    lines[i] = spans
+  end
+  return lines
+end
+
 local function lines_for(rows)
   local s = maki.session.read({ session = sid })
   if not s then
@@ -448,7 +525,8 @@ local function lines_for(rows)
       out[i] = spans
     end
   end
-  return out
+  local bg = panel_bg()
+  return bg and paint(out, rows, bg) or out
 end
 
 local function open(cur, shown)

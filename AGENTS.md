@@ -1,4 +1,4 @@
-maki-sidebar is a maki Lua plugin, loaded through the maki pack system. It docks a session panel (usage and changed files) beside the chat, on the right unless `side` says left. Other plugins add sections through the `sidebar.sections` slot. The README is the canonical home for install, usage, options and the section API.
+maki-sidebar is a maki Lua plugin, loaded through the maki pack system. It docks a session panel (usage and changed files) beside the chat, on the right unless `side` says left. Other plugins add sections through the `sidebar.sections` slot. The README is the canonical home for install, usage and options, and [docs/sections.md](docs/sections.md) for the section API.
 
 ## Code guidelines
 
@@ -7,7 +7,7 @@ maki-sidebar is a maki Lua plugin, loaded through the maki pack system. It docks
 - User options are declared once, at the top level, with `maki.api.register_options`. A new option needs a `desc` and a README table row.
 - Sections come from the slot on every render. There is no registry, so do not cache the gathered list.
 - Every callback a section hands over (`draw`, `hidden`, `badges`) runs through `try`. A broken section from another plugin must cost one `error` row, never the panel.
-- The slot is declared with `capability = {}`. Layers only hand over tables, and `draw` gets metadata `maki.session.read` gives any plugin. If `ctx` ever carries guarded data, price the slot and update the README.
+- The slot is declared with `capability = {}`. Layers only hand over tables, and `draw` gets metadata `maki.session.read` gives any plugin. If `ctx` ever carries guarded data, price the slot and update `docs/sections.md`.
 - A section that is not picked, or not visible, does no work. Git runs only while the built-in `FILES` is among the picked sections.
 - maki's status bar already shows the mode, model, thinking level, fast flag, cwd and git branch, so there is no SESSION or branch section.
 - Job output that arrives before `jobwait` keeps only a 20-line tail. Use git output that fits on one line (`status -z`, `diff --shortstat`) or pass `tail`.
@@ -52,7 +52,8 @@ Assert Lua-visible effects (the rows set on the buffer, the window options), not
 - `plugin.toml` holds `min_maki_version` and the `[permissions]` request.
 - `tests/` holds the host tests, the logic tests, the Lua mock and the layer fixture.
 - `justfile` has the check, lint, test and fmt-lua recipes.
-- `README.md` documents install, permissions, options and the section API.
+- `README.md` documents install, permissions, options and troubleshooting.
+- `docs/sections.md` documents the section API for plugin authors. A change to the entry fields, `ctx`, the redraw events or the slot updates it.
 
 ## Docs
 

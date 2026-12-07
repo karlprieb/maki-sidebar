@@ -297,6 +297,71 @@ fn sidebar_command_flips_the_panel() {
 }
 
 #[test]
+fn auto_background_fills_the_panel_and_keeps_span_colors() {
+    run(r##"
+        palette.background, palette.foreground, palette.comment = "#1e1e2e", "#cdd6f4", "#6c7086"
+        OPTS = { background = "auto" }
+        load_plugin()
+        assert(#shown == rows - 1, "fills the height: " .. #shown)
+        for i, line in ipairs(shown) do
+          assert(type(line) == "table" and utf8.len(text(line)) == 36, i .. ": " .. text(line))
+          for _, span in ipairs(line) do
+            assert(type(span[2]) == "table" and span[2].bg, i .. ": unpainted span " .. span[1])
+          end
+        end
+        local pct = style_of(shown, "  18%")
+        assert(pct.fg == "fg:tool_success" and pct.bg == "#29293a", "named style keeps its fg over the blend")
+        local bar = row(shown, "18%")
+        assert(bar[3][2].bg == "#1b1f29", "the track keeps its own background")
+        local label = style_of(shown, "USAGE ")
+        assert(label.fg == "#6c7086" and label.bold, "header label takes the theme comment color")
+    "##);
+    run(r##"
+        palette.background, palette.foreground = "default", "default" -- system theme
+        OPTS = { background = "auto" }
+        load_plugin()
+        assert(shown[2] == " ", "auto paints nothing without hex theme colors")
+    "##);
+}
+
+#[test]
+fn background_takes_hex_theme_names_or_nothing() {
+    run(r##"
+        OPTS = { background = "#102030" }
+        load_plugin()
+        assert(shown[2][1][2].bg == "#102030")
+    "##);
+    run(r##"
+        OPTS = { background = "#12" }
+        local ok, err = pcall(load_plugin)
+        assert(not ok and tostring(err):find("#rrggbb", 1, true), tostring(err))
+    "##);
+    run(r##"
+        palette.current_line = "#313244"
+        OPTS = { background = "selection" }
+        load_plugin()
+        assert(shown[2][1][2].bg == "#1b1f29", "a theme name resolves")
+        assert(row(shown, "18%")[3][2].bg == "#313244", "the track moves off the panel color")
+    "##);
+    run(r##"
+        OPTS = { background = "nope" }
+        load_plugin()
+        refresh()
+        assert(shown[2] == " ", "an unknown name paints nothing")
+        local n = 0
+        for _, w in ipairs(warnings) do
+          if w:find("nope", 1, true) then n = n + 1 end
+        end
+        assert(n == 1, "warns once: " .. n)
+    "##);
+    run(r##"
+        palette.background, palette.foreground = "#1e1e2e", "#cdd6f4"
+        load_plugin()
+        assert(shown[2] == " ", "off by default, even when the theme could blend")
+    "##);
+}
+
+#[test]
 fn resize_poll_hides_and_shows_with_hysteresis() {
     run(r##"
         load_plugin()
