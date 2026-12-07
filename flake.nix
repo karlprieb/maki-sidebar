@@ -29,7 +29,7 @@
               rust-analyzer
               cargo-nextest
               just
-              stylua # CI pins v2.6.0; flake.lock keeps this one in step until `nix flake update`
+              stylua # needs v2.6.0 or newer for `syntax = "Luau"`
               lua-language-server
               cmake
             ];

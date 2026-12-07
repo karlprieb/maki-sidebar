@@ -29,7 +29,7 @@ just fmt
 just fmt-lua
 ```
 
-Cheapest first. CI runs the same checks with `--locked` in `.github/workflows/plugin.yml`, plus `cargo fmt --check` and `stylua --check plugin/ tests/` (stylua v2.6.0 or newer, which reads `syntax = "Luau"` from `stylua.toml`).
+Cheapest first. CI runs the same checks inside `nix develop` with `--locked` in `.github/workflows/plugin.yml`, plus `cargo fmt --check` and `stylua --check plugin/ tests/` (stylua v2.6.0 or newer, which reads `syntax = "Luau"` from `stylua.toml`).
 
 The tests use two layers:
 
@@ -40,8 +40,8 @@ Assert Lua-visible effects (the rows set on the buffer, the window options), not
 
 ## Dependencies
 
-- `rust-toolchain.toml` pins the Rust release CI uses. The nix dev shell brings its own `rustc` from `flake.lock`, so keep the two on the same release.
-- CI pins third-party actions to commit SHAs with the version in a comment, and checks the stylua download against `STYLUA_SHA256`. Update the SHA, the comment and the checksum together.
+- CI takes every tool (`rustc`, `cargo-nextest`, `stylua`) from the nix dev shell, so `flake.lock` pins the versions CI uses. `rust-toolchain.toml` pins the same Rust release for rustup users, so keep the two in step. Check `stylua --version` stays v2.6.0 or newer after `nix flake update`.
+- CI pins third-party actions to commit SHAs with the version in a comment. Update the SHA and the comment together.
 
 - The maki dev-dependencies in `Cargo.toml` pin one maki revision, the release the plugin targets (now `v0.7.4`). Keep every maki crate on the same rev.
 - `Cargo.lock` pins the transitive registry crates too. A bare rev pin lets a newer transitive crate drift in and break the host build (`monty` did exactly that). To move the pin, set the new rev, copy that maki revision's own `Cargo.lock` over ours (`git show <rev>:Cargo.lock`), then run `just check` so cargo adds only this crate's own entries.

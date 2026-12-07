@@ -17,6 +17,10 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_NET_RETRY: 10
 
+defaults:
+  run:
+    shell: nix develop --command bash -e {0}
+
 jobs:
   fmt:
     name: Format (Rust)
@@ -24,34 +28,25 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: cargo fmt --all -- --check
 
   fmt-lua:
     name: Format (Lua)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      STYLUA_VERSION: v2.6.0
-      STYLUA_SHA256: a485f72bbfa22e4642e77a84b5edc2611a5cab7477b34e2e709dd8f78e919895
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Install stylua
-        run: |
-          curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o stylua.zip \
-            "https://github.com/JohnnyMorganz/StyLua/releases/download/${STYLUA_VERSION}/stylua-linux-x86_64.zip"
-          echo "${STYLUA_SHA256}  stylua.zip" | sha256sum -c -
-          unzip -o stylua.zip stylua
-          rm stylua.zip
-      - run: ./stylua --check plugin/ tests/
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - run: stylua --check plugin/ tests/
 
   lint:
     name: Lint
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      OPENSSL_NO_VENDOR: 1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --locked --tests -- -D warnings
 
@@ -59,12 +54,8 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      OPENSSL_NO_VENDOR: 1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
-        with:
-          tool: cargo-nextest
       - run: cargo nextest run --locked
