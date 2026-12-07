@@ -1,4 +1,6 @@
-# maki-sidebar
+<h1 align="center">
+  <img src="banner.gif" alt="maki-sidebar" width="600">
+</h1>
 
 A maki plugin that docks a session panel beside the chat, on the right by default. It shows:
 
