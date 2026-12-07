@@ -1,0 +1,5 @@
+min_maki_version = "0.7.4"
+
+[permissions]
+# maki.fn.jobstart runs git status and git diff for the FILES section.
+run = true
