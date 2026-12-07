@@ -176,6 +176,107 @@ fn clean_tree_hides_files_until_something_changes() {
 }
 
 #[test]
+fn clean_tree_ahead_of_upstream_shows_files_with_push_badges() {
+    run(r##"
+        git_upstream = "0\t2\n"
+        load_plugin()
+        assert(style_of(shown, "↑2") == "accent", dump(shown))
+        assert(any(shown, "clean"), dump(shown))
+
+        git_upstream = "1\t0\n"
+        touch()
+        refresh()
+        assert(style_of(shown, "↓1") == "accent", dump(shown))
+
+        git_status, git_shortstat, git_upstream = " M a.nix\0", " 1 file changed, 3 insertions(+)\n", "1\t2\n"
+        touch()
+        refresh()
+        assert(text(row(shown, "FILES")):find("+3 ↑2 ↓1", 1, true), dump(shown))
+
+        git_status, git_shortstat, git_upstream = "", "", "0\t0\n"
+        touch()
+        refresh()
+        assert(not any(shown, "FILES"), "in sync and clean hides FILES: " .. dump(shown))
+    "##);
+}
+
+#[test]
+fn context_bar_warns_as_the_window_fills() {
+    run(r##"
+        load_plugin()
+        assert(style_of(shown, "  18%") == "tool_success")
+        session.context_size = 750000
+        refresh()
+        assert(style_of(shown, "  75%") == "todo_in_progress", dump(shown))
+        session.context_size = 950000
+        refresh()
+        local bar = row(shown, "95%")
+        assert(bar[2][2] == "tool_error" and style_of(shown, "  95%") == "tool_error")
+    "##);
+}
+
+#[test]
+fn usage_badges_for_queue_and_compaction() {
+    run(r##"
+        session.queue = { count = 2 }
+        load_plugin()
+        assert(text(row(shown, "USAGE")):find("2 queued", 1, true), dump(shown))
+        fire("AutoCompacting", { context_size = 900000, context_window = 1000000 })
+        assert(text(row(shown, "USAGE")):find("2 queued compacting", 1, true), dump(shown))
+        fire("SessionFocusChanged")
+        assert(any(shown, "compacting"), "a tab switch does not end the compaction")
+        fire("ToolStart", { tool = "bash" })
+        assert(not any(shown, "compacting"), "work after it means it finished")
+    "##);
+}
+
+#[test]
+fn badges_show_usage_before_the_first_response() {
+    run(r##"
+        session = { id = "s1", cwd = "/repo", status = "working", queue = { count = 2 } }
+        load_plugin()
+        assert(any(shown, "2 queued"), dump(shown))
+        session.queue.count = 0
+        refresh()
+        assert(not any(shown, "USAGE"))
+        fire("AutoCompacting", { context_size = 0, context_window = 0 })
+        assert(any(shown, "compacting"), dump(shown))
+    "##);
+}
+
+#[test]
+fn usage_shows_the_last_turn_and_its_error() {
+    run(r##"
+        load_plugin()
+        assert(not any(shown, "last turn"))
+        fire("TurnEnd", { reason = "max_tokens", cost = 0.12, list_cost = 0.4 })
+        assert(any(shown, "last turn $0.12  list $0.40"), dump(shown))
+        assert(style_of(shown, "stopped: max_tokens") == "todo_in_progress")
+
+        fire("TurnEnd", { reason = "finished", cost = 0.3, list_cost = 0.3 })
+        assert(any(shown, "last turn $0.30") and not any(shown, "list $"), dump(shown))
+        assert(not any(shown, "stopped"))
+
+        fire("TurnError", { message = "rate limited\nretry later" })
+        assert(style_of(shown, "error: rate limited") == "tool_error", dump(shown))
+        assert(not any(shown, "last turn"))
+        fire("TurnEnd", { reason = "finished", cost = 0.1, session_id = "s2" })
+        assert(any(shown, "error: rate limited"), "another session's turn keeps this one")
+    "##);
+}
+
+#[test]
+fn a_first_turn_error_shows_usage() {
+    run(r##"
+        session = { id = "s1", cwd = "/repo", status = "idle" }
+        load_plugin()
+        assert(not any(shown, "USAGE"))
+        fire("TurnError", { message = "no api key" })
+        assert(any(shown, "USAGE") and any(shown, "error: no api key"), dump(shown))
+    "##);
+}
+
+#[test]
 fn git_runs_once_per_cache_key() {
     run(r##"
         load_plugin()
@@ -388,7 +489,7 @@ fn hidden_panel_builds_no_lines() {
         cols = 100
         load_plugin()
         assert(opened.visible == false and not win_visible, "opens hidden, no flicker")
-        assert(#shown == 0 and git_runs == 0, "no lines and no git while hidden")
+        assert(#shown == 0 and git_runs == 0 and usage_calls == 0, "no lines, git or fetch while hidden")
         fire("TurnEnd")
         assert(#shown == 0 and git_runs == 0)
         cols = 160
@@ -553,6 +654,90 @@ fn lines_go_into_shared_sections() {
 }
 
 #[test]
+fn limits_show_quota_bars_resets_and_plan() {
+    run(r##"
+        local now = 1700000000
+        os.time = function() return now end
+        provider_usage = { plan = "max", limits = {
+          { label = "5-hour", percentage = 62, reset_at = (now + 2 * 3600 + 10 * 60) * 1000 },
+          { label = "7-day", percentage = 95, reset_at = (now + 3 * 86400 + 4 * 3600) * 1000 },
+          { label = "Extra usage", detail = "$2.33 spent" },
+        } }
+        load_plugin()
+        assert(usage_slug == "anthropic", tostring(usage_slug))
+        assert(heads(shown) == "USAGE,LIMITS", dump(shown))
+        assert(style_of(shown, "max") == "status_dim", "plan badge")
+        local reset = text(row(shown, "5-hour"))
+        assert(reset:find("2h10m$") and utf8.len(reset) == 36, reset)
+        assert(text(row(shown, "7-day")):find("3d4h$"), dump(shown))
+        assert(style_of(shown, "  62%") == "tool_success")
+        assert(style_of(shown, "  95%") == "tool_error")
+        assert(text(row(shown, "Extra usage")):find("$2.33 spent$"), dump(shown))
+        assert(not any(shown, "0%  "), "a limit with no percentage draws no bar")
+    "##);
+}
+
+#[test]
+fn limits_fetch_is_throttled_and_follows_the_provider() {
+    run(r##"
+        local now = 1700000000
+        os.time = function() return now end
+        load_plugin()
+        assert(usage_calls == 1 and not any(shown, "LIMITS"), "no usage endpoint hides LIMITS")
+        refresh()
+        fire("TurnEnd", { reason = "finished", cost = 0.1 })
+        assert(usage_calls == 1, "asks once per refresh window: " .. usage_calls)
+
+        now = now + 300
+        provider_usage = { limits = { { label = "5-hour", percentage = 10 } } }
+        refresh()
+        assert(usage_calls == 2 and any(shown, "LIMITS"), dump(shown))
+
+        provider_usage = nil
+        now = now + 300
+        refresh()
+        assert(usage_calls == 3 and any(shown, "5-hour"), "a nil answer keeps the last one")
+
+        usage_error = "connection reset"
+        now = now + 300
+        refresh()
+        assert(usage_calls == 4 and any(shown, "5-hour"), "a raising fetch keeps the last answer")
+        local warned = row(warnings, "connection reset")
+        assert(warned and warned:find("^sidebar: limits: "), "and logs why")
+        usage_error = nil
+
+        session.model = "openai/gpt-5"
+        refresh()
+        assert(usage_slug == "openai" and not any(shown, "LIMITS"), "another provider's quotas do not show")
+        session.model = "anthropic/claude-sonnet-4-5"
+        refresh()
+        session.model = "openai/gpt-5"
+        refresh()
+        assert(usage_calls == 5, "each provider keeps its own refresh window: " .. usage_calls)
+        session.model = "anthropic/claude-sonnet-4-5"
+        refresh()
+        assert(any(shown, "5-hour"), "switching back shows the kept answer at once")
+
+        session.model = "local-model"
+        refresh()
+        assert(not any(shown, "LIMITS"), "a model with no provider shows no quotas")
+    "##);
+}
+
+#[test]
+fn limits_fetch_never_holds_the_redraw() {
+    run(r##"
+        provider_hang = true
+        provider_usage = { limits = { { label = "5-hour", percentage = 10 } } }
+        load_plugin()
+        assert(usage_calls == 1 and any(shown, "USAGE"), "the panel draws while the fetch waits")
+        assert(not any(shown, "LIMITS"))
+        resume_fetch()
+        assert(any(shown, "LIMITS") and any(shown, "5-hour"), "the answer repaints: " .. dump(shown))
+    "##);
+}
+
+#[test]
 fn inactive_files_runs_no_git() {
     run_dirty(
         r##"
@@ -561,6 +746,7 @@ fn inactive_files_runs_no_git() {
         touch()
         refresh()
         assert(git_runs == 0 and diff_calls == 0, "unlisted FILES runs no git")
+        assert(usage_calls == 0, "unlisted LIMITS fetches nothing")
     "##,
     );
     run_dirty(

@@ -4,12 +4,13 @@
 
 A maki plugin that docks a session panel beside the chat, on the right by default. It shows:
 
-- `USAGE`: a context bar, input, output and cache tokens, and cost.
-- `FILES`: the files `git status` reports as changed, with the added and removed line counts.
+- `USAGE`: a context bar, input, output and cache tokens, and cost. The bar turns yellow at 70% of the context window and red at 90%. Below the cost come the cost of the last turn, with its list price when that differs, and why the turn stopped when it did not finish. A failed turn shows its error instead. The header shows how many prompts are queued, and `compacting` while maki compacts the context on its own.
+- `LIMITS`: the provider's usage limits, the data behind `/usage`: a bar for each limit with the time until it resets, and the plan in the header. A provider with no usage endpoint, as with a plain API key, shows no `LIMITS`.
+- `FILES`: the files `git status` reports as changed, with the added and removed line counts, and how many commits the branch is ahead (`↑`) and behind (`↓`) its upstream. A clean tree that is ahead or behind still shows `FILES`, with a `clean` row.
 
 A section with nothing to show is hidden. The panel hides when the chat would get fewer than `min_chat` columns, and shows again once the chat can get 8 more. With the defaults that is below 124 and at 132 terminal columns. The `/sidebar` command hides or shows the panel by hand.
 
-The panel redraws when a turn ends and when a tool starts, so a long turn updates between model rounds. It also redraws when the session status changes, after `/compact`, on a tab switch, and after `/cd`. The plugin listens only to events that carry no conversation content, so it needs no permission to read the session. maki has no resize event, so the plugin checks the terminal size once a second and redraws only when it changed. A hidden panel does no work, git included, until it shows again.
+The panel redraws when a turn ends or fails and when a tool starts, so a long turn updates between model rounds. It also redraws when the session status changes, when an automatic compaction starts, after `/compact`, on a tab switch, and after `/cd`. The plugin listens only to events that carry no conversation content, so it needs no permission to read the session. maki has no resize event, so the plugin checks the terminal size once a second and redraws only when it changed. A hidden panel does no work, git included, until it shows again.
 
 ![maki-sidebar docked beside the chat](assets/screen.webp)
 
@@ -23,7 +24,7 @@ maki.pack.add({
 })
 ```
 
-The plugin requests one permission, `run`, to run `git status` and `git diff` for `FILES`. Without it, `FILES` shows `git off`.
+The plugin requests one permission, `run`, to run `git status`, `git diff` and `git rev-list` for `FILES`. Without it, `FILES` shows `git off`. `LIMITS` needs no permission. It asks the provider of the session's model for its usage, the same request `/usage` makes, at most once every 5 minutes and only when the panel redraws.
 
 ## Configuration
 
@@ -62,7 +63,10 @@ Other plugins, and your `init.lua`, add sections by layering the `sidebar.sectio
 
 - The panel does not show. The terminal needs `width + min_chat + 8` columns for the panel to show on its own, 132 with the defaults. Lower `width` or `min_chat`, or run `/sidebar`, which shows it from `width + min_chat` columns. If you hid it with `/sidebar`, run `/sidebar` again.
 - `FILES` shows `git off`. The plugin was not granted the `run` permission.
-- `FILES` does not show. The tree is clean, or the session directory is not in a git repository.
+- `FILES` does not show. The tree is clean and in step with its upstream, or the session directory is not in a git repository.
+- `FILES` shows no `↑` or `↓`. The branch has no upstream, or is in step with it. The counts compare against the last fetch, so run `git fetch` to see new upstream commits.
+- `LIMITS` does not show. The session's provider reports no usage, or the first answer has not arrived yet.
+- `LIMITS` lags behind `/usage`. The plugin asks again at most every 5 minutes, and the reset times move only when the panel redraws.
 - `FILES` misses an edit made outside maki. Git runs again when the session status, cost, context size or directory changes, so the edit shows after the next turn.
 - A section shows `error`. Its `draw` raised or returned something that is not a line. The maki log holds a `sidebar: <id>: ...` warning with the cause.
 

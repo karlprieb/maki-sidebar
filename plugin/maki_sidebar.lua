@@ -8,6 +8,11 @@ local SHOW_GAP = 8
 -- maki has no resize event, and a hidden window reports none, so poll the terminal size.
 local RESIZE_POLL_MS = 1000
 local MAX_FILES = 20
+-- context and limit bars turn yellow, then red, at these percentages
+local WARN_PCT = 70
+local FULL_PCT = 90
+-- provider usage is a live fetch, so LIMITS asks again at most this often, and only on a redraw
+local LIMITS_REFRESH_S = 300
 -- "auto" background: the theme background moved this far toward the foreground, so it is a
 -- little darker on a light theme and a little lighter on a dark one, even a near-black one.
 local BG_BLEND = 0.06
@@ -39,6 +44,10 @@ for id in opts.sections:gmatch("[^,%s]+") do
 end
 
 local win, buf, sid, git_key, git_files, git_stat
+-- per session id: the data of the last TurnEnd or TurnError, and whether it is auto-compacting now
+local last_turn, compacting = {}, {}
+-- provider slug -> { at, usage }: the last maki.provider.usage answer for that provider
+local limits = {}
 
 -- One column stays empty on the chat side as a margin. Content is cut to CONTENT, so on
 -- the left the last column stays empty on its own; on the right each row gets a leading space.
@@ -118,6 +127,11 @@ local function git(cwd)
     { cwd = cwd, stderr = false }
   )
   local diff = shortstat(cwd, "HEAD")
+  -- "behind\tahead" against the upstream; exits non-zero when the branch has none
+  local upstream = maki.fn.jobstart(
+    { "git", "--no-optional-locks", "rev-list", "--left-right", "--count", "@{u}...HEAD" },
+    { cwd = cwd, stderr = false }
+  )
   if id then
     local res = maki.fn.jobwait(id, 3000)
     if res and res.exit_code == 0 then
@@ -150,7 +164,13 @@ local function git(cwd)
     added = tonumber(out:match("(%d+) insertion")) or 0
     removed = tonumber(out:match("(%d+) deletion")) or 0
   end
-  return files, { added = added, removed = removed }
+  local behind, ahead = 0, 0
+  res = upstream and maki.fn.jobwait(upstream, 3000)
+  if res and res.exit_code == 0 then
+    local b, a = (res.stdout or ""):match("(%d+)%s+(%d+)")
+    behind, ahead = tonumber(b) or 0, tonumber(a) or 0
+  end
+  return files, { added = added, removed = removed, ahead = ahead, behind = behind }
 end
 
 -- A denied `run` permission must not kill the render. Only a permission denial latches:
@@ -229,14 +249,81 @@ local function bar(used, total, width)
   return { { ("█"):rep(n), GREEN }, { ("█"):rep(width - n), track_style() } }
 end
 
+local function meter(used, total, width)
+  local pct = math.floor(used * 100 / total)
+  local color = pct >= FULL_PCT and RED or pct >= WARN_PCT and YELLOW or GREEN
+  local label = ("%d%%"):format(pct)
+  local row = bar(used, total, width - #label - 2)
+  row[1][2] = color
+  row[#row + 1] = { "  " .. label, color }
+  return row
+end
+
+local function countdown(ms)
+  local s = math.max(0, math.floor(ms / 1000) - os.time())
+  if s >= 86400 then
+    return ("%dd%dh"):format(s // 86400, s % 86400 // 3600)
+  end
+  if s >= 3600 then
+    return ("%dh%dm"):format(s // 3600, s % 3600 // 60)
+  end
+  return ("%dm"):format(math.ceil(s / 60))
+end
+
+local function provider_of(s)
+  return type(s.model) == "string" and s.model:match("^([^/]+)/") or nil
+end
+
+-- The fetch runs in its own task so a slow provider never holds the redraw, and its answer
+-- repaints through SidebarRefresh. `at` is set first, so a failing provider is asked again
+-- only after LIMITS_REFRESH_S, and a failed fetch keeps the last answer.
+local function refresh_limits(slug)
+  local mine = limits[slug]
+  if mine and os.time() - mine.at < LIMITS_REFRESH_S then
+    return
+  end
+  mine = { at = os.time(), usage = mine and mine.usage }
+  limits[slug] = mine
+  maki.async.spawn(function()
+    local ok, usage = pcall(maki.provider.usage, slug)
+    if not ok then
+      maki.log.warn("sidebar: limits: " .. tostring(usage))
+    elseif type(usage) == "table" then
+      mine.usage = usage
+      maki.api.exec_autocmds("SidebarRefresh")
+    end
+  end)
+end
+
+local function usage_for(s)
+  local mine = limits[provider_of(s)]
+  return mine and mine.usage or {}
+end
+
 local USAGE = {
   id = "usage",
   title = "USAGE",
-  -- before the first turn there is nothing to report: session.read() gives usage {} and
-  -- no cost, so an empty block would just take rows away from the rest of the panel.
+  -- before the first response there is little to report: session.read() gives usage {} and
+  -- no cost, so the block shows only for a badge or a turn result.
   hidden = function(ctx)
-    local u = ctx.session.usage or {}
-    return (u.input_tokens or 0) == 0 and (u.output_tokens or 0) == 0 and ctx.session.cost == nil
+    local s, u = ctx.session, ctx.session.usage or {}
+    return (u.input_tokens or 0) == 0
+      and (u.output_tokens or 0) == 0
+      and s.cost == nil
+      and not last_turn[s.id]
+      and not compacting[s.id]
+      and (s.queue and s.queue.count or 0) == 0
+  end,
+  badges = function(ctx)
+    local extra = {}
+    local queued = ctx.session.queue and ctx.session.queue.count or 0
+    if queued > 0 then
+      extra[#extra + 1] = { ("%d queued"):format(queued), YELLOW }
+    end
+    if compacting[ctx.session.id] then
+      extra[#extra + 1] = { (#extra > 0 and " " or "") .. "compacting", YELLOW }
+    end
+    return extra
   end,
   draw = function(ctx)
     local s = ctx.session
@@ -244,10 +331,7 @@ local USAGE = {
     -- context bar first: how full the window is colours every other number here
     local used, total = s.context_size, s.context_window
     if total and total > 0 and used then
-      local label = ("%d%%"):format(math.floor(used * 100 / total))
-      local row = ctx.bar(used, total, ctx.width - #label - 2)
-      row[#row + 1] = { "  " .. label, GREEN }
-      lines[#lines + 1] = row
+      lines[#lines + 1] = meter(used, total, ctx.width)
       lines[#lines + 1] = ctx.style(("%s / %s tokens"):format(ctx.tokens(used), ctx.tokens(total)))
     else
       lines[#lines + 1] = ctx.style("context unknown")
@@ -261,6 +345,49 @@ local USAGE = {
     if s.cost then
       lines[#lines + 1] = ctx.style(("cost $%.2f"):format(s.cost))
     end
+    local turn = last_turn[s.id]
+    if turn and turn.message then
+      lines[#lines + 1] = ctx.style("error: " .. tostring(turn.message):match("[^\n]*"), RED)
+    elseif turn then
+      local row = ("last turn $%.2f"):format(turn.cost or 0)
+      if turn.list_cost and math.abs(turn.list_cost - (turn.cost or 0)) >= 0.005 then
+        row = row .. ("  list $%.2f"):format(turn.list_cost)
+      end
+      lines[#lines + 1] = ctx.style(row)
+      if turn.reason and turn.reason ~= "finished" then
+        lines[#lines + 1] = ctx.style("stopped: " .. turn.reason, YELLOW)
+      end
+    end
+    return lines
+  end,
+}
+
+-- The provider's own quotas, the data behind /usage. A provider with no usage endpoint
+-- answers nil, so the section stays hidden for API-key users.
+local LIMITS = {
+  id = "limits",
+  title = "LIMITS",
+  hidden = function(ctx)
+    return #(usage_for(ctx.session).limits or {}) == 0
+  end,
+  badges = function(ctx)
+    local plan = usage_for(ctx.session).plan
+    return type(plan) == "string" and { { plan, DIM } } or nil
+  end,
+  draw = function(ctx)
+    local lines = {}
+    for _, l in ipairs(usage_for(ctx.session).limits) do
+      -- shortcut: the countdown moves only on a redraw, so it can lag while the session is idle
+      local right = type(l.reset_at) == "number" and countdown(l.reset_at) or tostring(l.detail or "")
+      right = ctx.text(right, ctx.width).head
+      local width = maki.ui.display_width(right)
+      local label = ctx.text(tostring(l.label or ""), math.max(0, ctx.width - width - 1)).head
+      local gap = math.max(0, ctx.width - maki.ui.display_width(label) - width)
+      lines[#lines + 1] = { { label }, { (" "):rep(gap) .. right, DIM } }
+      if type(l.percentage) == "number" then
+        lines[#lines + 1] = meter(l.percentage, 100, ctx.width)
+      end
+    end
     return lines
   end,
 }
@@ -271,24 +398,28 @@ local FILES = {
   -- nothing changed: drop the header and the "clean" row. git being unavailable
   -- still shows, so an empty list never reads as a clean tree by accident.
   hidden = function()
-    local files = git_files or {}
-    return #files == 0 and not (git_stat and git_stat.off)
+    local files, stat = git_files or {}, git_stat or {}
+    return #files == 0 and not stat.off and (stat.ahead or 0) == 0 and (stat.behind or 0) == 0
   end,
   badges = function()
-    local stat = git_stat or { added = 0, removed = 0 }
+    local stat = git_stat or {}
     local extra = {}
-    if stat.added > 0 then
-      extra[#extra + 1] = { "+" .. stat.added, GREEN }
-    end
-    if stat.removed > 0 then
-      extra[#extra + 1] = { " -" .. stat.removed, RED }
+    for _, b in ipairs({
+      { "+", stat.added, GREEN },
+      { "-", stat.removed, RED },
+      { "↑", stat.ahead, ACCENT },
+      { "↓", stat.behind, ACCENT },
+    }) do
+      if (b[2] or 0) > 0 then
+        extra[#extra + 1] = { (#extra > 0 and " " or "") .. b[1] .. b[2], b[3] }
+      end
     end
     return extra
   end,
   draw = function(ctx)
     local files = git_files or {}
     if #files == 0 then
-      return { ctx.style("git off") }
+      return { ctx.style(git_stat and git_stat.off and "git off" or "clean") }
     end
     local lines = {}
     local room = math.max(0, ctx.rows - 1) -- one row for the overflow marker
@@ -315,9 +446,9 @@ end, { capability = {} })
 -- A later entry with a taken id replaces the earlier one in place. An entry with `into`
 -- adds its lines to the end of that section's body instead of making a section.
 local function gather()
-  local list = collect({ USAGE, FILES })
+  local list = collect({ USAGE, LIMITS, FILES })
   if type(list) ~= "table" then
-    list = { USAGE, FILES }
+    list = { USAGE, LIMITS, FILES }
   end
   local secs, index, extra = {}, {}, {}
   for _, s in ipairs(list) do
@@ -460,6 +591,10 @@ local function lines_for(rows)
   local key = ("%s|%s|%s|%s"):format(s.status or "", s.cost or 0, s.context_size or 0, s.cwd or "")
   if key ~= git_key and table.find(secs, FILES) then
     git_key, git_files, git_stat = key, refresh_git(s.cwd)
+  end
+  local slug = provider_of(s)
+  if slug and table.find(secs, LIMITS) then
+    refresh_limits(slug)
   end
   local ctx = {
     session = s,
@@ -605,14 +740,35 @@ end
 -- fires no TurnEnd, and its new context size lands before the session goes idle.
 -- SessionFocusChanged must rebind the session-owned window, SessionCwdChanged changes
 -- the tree git is read from, and SidebarRefresh lets another plugin repaint.
-maki.api.create_autocmd(
-  { "TurnEnd", "ToolStart", "SessionStatusChanged", "SessionFocusChanged", "SessionCwdChanged", "SidebarRefresh" },
-  {
-    callback = function()
-      render()
-    end,
-  }
-)
+-- TurnError and AutoCompacting feed the USAGE rows and badge.
+maki.api.create_autocmd({
+  "TurnEnd",
+  "TurnError",
+  "AutoCompacting",
+  "ToolStart",
+  "SessionStatusChanged",
+  "SessionFocusChanged",
+  "SessionCwdChanged",
+  "SidebarRefresh",
+}, {
+  callback = function(ev)
+    local data = ev.data or {}
+    local id = data.session_id
+    if id then
+      if ev.event == "TurnEnd" or ev.event == "TurnError" then
+        -- copied: the host shares `data` across callbacks
+        last_turn[id] = { reason = data.reason, cost = data.cost, list_cost = data.list_cost, message = data.message }
+      end
+      -- the compaction runs inside the turn: the next tool, turn end or status change follows it
+      if ev.event == "AutoCompacting" then
+        compacting[id] = true
+      elseif ev.event ~= "SessionFocusChanged" and ev.event ~= "SessionCwdChanged" then
+        compacting[id] = nil
+      end
+    end
+    render()
+  end,
+})
 
 maki.api.register_command({
   name = "/sidebar",

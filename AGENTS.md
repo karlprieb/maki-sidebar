@@ -8,7 +8,7 @@ maki-sidebar is a maki Lua plugin, loaded through the maki pack system. It docks
 - Sections come from the slot on every render. There is no registry, so do not cache the gathered list.
 - Every callback a section hands over (`draw`, `hidden`, `badges`) runs through `try`. A broken section from another plugin must cost one `error` row, never the panel.
 - The slot is declared with `capability = {}`. Layers only hand over tables, and `draw` gets metadata `maki.session.read` gives any plugin. If `ctx` ever carries guarded data, price the slot and update `docs/sections.md`.
-- A section that is not picked, or not visible, does no work. Git runs only while the built-in `FILES` is among the picked sections.
+- A section that is not picked, or not visible, does no work. Git runs only while the built-in `FILES` is among the picked sections, and `maki.provider.usage` only while `LIMITS` is, at most every `LIMITS_REFRESH_S`, in its own task.
 - maki's status bar already shows the mode, model, thinking level, fast flag, cwd and git branch, so there is no SESSION or branch section.
 - Job output that arrives before `jobwait` keeps only a 20-line tail. Use git output that fits on one line (`status -z`, `diff --shortstat`) or pass `tail`.
 - maki 0.7.4 exposes no MCP status to plugins, so there is no MCP section. Reading `maki.log` for handshakes was tried and dropped: it is slow on a large log and cannot tell a live server from a dead one. Add the section back once maki has an API for it.

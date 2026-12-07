@@ -90,7 +90,7 @@ A long list should stop at `ctx.rows` and keep one row for a marker such as `…
 
 ## Order and visibility
 
-Sections draw in the order the layers append them, after the built-in `USAGE` and `FILES`. To put a section first, insert it at the front: `table.insert(list, 1, entry)`. `into` lines follow the section's own lines, in the same order.
+Sections draw in the order the layers append them, after the built-in `USAGE`, `LIMITS` and `FILES`. To put a section first, insert it at the front: `table.insert(list, 1, entry)`. `into` lines follow the section's own lines, in the same order.
 
 A user who sets the `sections` option sees only the ids it lists, in that order. Tell your users the id of your section, so they can add it.
 
@@ -98,7 +98,7 @@ A `draw` that returns `{}` still shows the header. Return `true` from `hidden` t
 
 ## Keep callbacks cheap
 
-`draw`, `hidden` and `badges` run on every redraw: when a turn ends, when a tool starts, when the session status changes, on a tab switch, after `/cd`, on a resize, and on every `SidebarRefresh`. They run only while the panel shows and the section is picked. A slow callback stalls the whole panel, so do not start jobs, wait on them or read files inside one. Fetch data from your own autocmds or commands, keep the result, and fire `SidebarRefresh` when it changes, as the first example does.
+`draw`, `hidden` and `badges` run on every redraw: when a turn ends or fails, when a tool starts, when the session status changes, when an automatic compaction starts, on a tab switch, after `/cd`, on a resize, and on every `SidebarRefresh`. They run only while the panel shows and the section is picked. A slow callback stalls the whole panel, so do not start jobs, wait on them or read files inside one. Fetch data from your own autocmds or commands, keep the result, and fire `SidebarRefresh` when it changes, as the first example does.
 
 ## The shared TOOLS block
 

@@ -7,6 +7,7 @@ current_session = "s1"
 session = {
   id = "s1",
   cwd = "/repo",
+  model = "anthropic/claude-sonnet-4-5",
   mode = "build",
   status = "working",
   cost = 5.9537,
@@ -16,6 +17,8 @@ session = {
 }
 -- `git status --porcelain -z` and `git diff --shortstat` output
 git_status, git_shortstat = "", ""
+-- `git rev-list --left-right --count @{u}...HEAD` output, nil for a branch with no upstream
+git_upstream = nil
 -- set to make jobstart throw, like a denied permission or a broken spawn
 git_error = nil
 -- set to make `diff --shortstat HEAD` fail, like a repo with no commits
@@ -23,6 +26,13 @@ unborn = false
 -- `git status` exit code, or "timeout" to make jobwait give up on it
 status_exit = 0
 git_runs, diff_calls = 0, 0
+-- what maki.provider.usage answers; nil is a provider with no usage endpoint
+provider_usage = nil
+-- set to make provider.usage throw, like a failed fetch
+usage_error = nil
+-- set to park provider.usage, like a slow provider, until resume_fetch()
+provider_hang = false
+usage_calls, usage_slug = 0, nil
 
 shown = {}
 opened, opens, win_visible = nil, 0, false
@@ -75,6 +85,21 @@ maki = {
       return session
     end,
   },
+  provider = {
+    usage = function(slug)
+      usage_calls, usage_slug = usage_calls + 1, slug
+      if provider_hang then
+        coroutine.yield()
+      end
+      if usage_error then
+        error(usage_error)
+      end
+      if provider_usage == nil then
+        return nil, slug .. " does not report usage"
+      end
+      return provider_usage
+    end,
+  },
   fn = {
     jobstart = function(argv, o)
       if git_error then
@@ -83,6 +108,9 @@ maki = {
       if argv[3] == "status" then
         git_runs = git_runs + 1
         return 1
+      end
+      if argv[3] == "rev-list" then
+        return 4
       end
       diff_env = o and o.env
       return argv[5] == "HEAD" and 2 or 3
@@ -93,6 +121,9 @@ maki = {
           return nil, "timed out"
         end
         return { stdout = git_status, exit_code = status_exit }
+      end
+      if id == 4 then
+        return { stdout = git_upstream or "", exit_code = git_upstream and 0 or 128 }
       end
       diff_calls = diff_calls + 1
       if id == 2 and unborn then
@@ -115,7 +146,10 @@ maki = {
     end,
     create_autocmd = function(events, o)
       for _, e in ipairs(type(events) == "table" and events or { events }) do
-        handlers[e] = o.callback
+        handlers[e] = function(ev)
+          ev.event = e
+          return o.callback(ev)
+        end
       end
     end,
     -- Like maki: the last layer runs first, and one that throws is skipped.
@@ -137,6 +171,11 @@ maki = {
       end
       return function(...)
         return call(#layers, ...)
+      end
+    end,
+    exec_autocmds = function(event, _)
+      if handlers[event] then
+        handlers[event]({})
       end
     end,
     register_command = function(spec)
@@ -215,6 +254,11 @@ maki = {
 -- Runs one turn of the resize poll: tasks[1] is parked in its sleep.
 function tick()
   assert(coroutine.resume(tasks[1]))
+end
+
+-- Lets the last spawned task, a parked provider.usage fetch, finish.
+function resume_fetch()
+  assert(coroutine.resume(tasks[#tasks]))
 end
 
 -- Fires a host event for session s1.
