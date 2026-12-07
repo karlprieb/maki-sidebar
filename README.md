@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="banner.gif" alt="maki-sidebar" width="600">
+  <img src="assets/banner.gif" alt="maki-sidebar" width="600">
 </h1>
 
 A maki plugin that docks a session panel beside the chat, on the right by default. It shows:
@@ -8,8 +8,10 @@ A maki plugin that docks a session panel beside the chat, on the right by defaul
 - `FILES`: the files `git status` reports as changed, with the added and removed line counts.
 
 A section with nothing to show is hidden. The panel hides when the chat would get fewer than `min_chat` columns, and shows again once the chat can get 8 more. With the defaults that is below 124 and at 132 terminal columns. The `/sidebar` command hides or shows the panel by hand.
-a
+
 The panel redraws when a turn ends and when a tool starts, so a long turn updates between model rounds. It also redraws when the session status changes, after `/compact`, on a tab switch, and after `/cd`. The plugin listens only to events that carry no conversation content, so it needs no permission to read the session. maki has no resize event, so the plugin checks the terminal size once a second and redraws only when it changed. A hidden panel does no work, git included, until it shows again.
+
+![maki-sidebar docked beside the chat](assets/screen.webp)
 
 ## Install
 
