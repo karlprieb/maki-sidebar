@@ -529,7 +529,7 @@ fn reopens_on_focus_change_and_skips_without_a_session() {
 fn refreshes_on_metadata_events_only() {
     run(r##"
         load_plugin()
-        for _, e in ipairs({ "TurnEnd", "ToolStart", "SessionStatusChanged", "SessionFocusChanged", "SessionCwdChanged", "SidebarRefresh" }) do
+        for _, e in ipairs({ "TurnEnd", "ToolStart", "SessionStatusChanged", "SessionFocusChanged", "SessionCwdChanged", "ModelChanged", "SidebarRefresh" }) do
           shown = {}
           handlers[e]({ data = { session_id = "s1" } })
           assert(#shown > 0, e .. " redraws")

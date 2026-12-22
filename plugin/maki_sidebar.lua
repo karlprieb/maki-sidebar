@@ -739,7 +739,8 @@ end
 -- it, so a long turn updates as it goes. SessionStatusChanged covers /compact, which
 -- fires no TurnEnd, and its new context size lands before the session goes idle.
 -- SessionFocusChanged must rebind the session-owned window, SessionCwdChanged changes
--- the tree git is read from, and SidebarRefresh lets another plugin repaint.
+-- the tree git is read from, ModelChanged changes the context window and the LIMITS
+-- provider, and SidebarRefresh lets another plugin repaint.
 -- TurnError and AutoCompacting feed the USAGE rows and badge.
 maki.api.create_autocmd({
   "TurnEnd",
@@ -749,6 +750,7 @@ maki.api.create_autocmd({
   "SessionStatusChanged",
   "SessionFocusChanged",
   "SessionCwdChanged",
+  "ModelChanged",
   "SidebarRefresh",
 }, {
   callback = function(ev)
@@ -762,7 +764,7 @@ maki.api.create_autocmd({
       -- the compaction runs inside the turn: the next tool, turn end or status change follows it
       if ev.event == "AutoCompacting" then
         compacting[id] = true
-      elseif ev.event ~= "SessionFocusChanged" and ev.event ~= "SessionCwdChanged" then
+      elseif ev.event ~= "SessionFocusChanged" and ev.event ~= "SessionCwdChanged" and ev.event ~= "ModelChanged" then
         compacting[id] = nil
       end
     end
